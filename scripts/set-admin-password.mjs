@@ -3,7 +3,7 @@
  *
  *     npm run admin:password                       # prompts for a password
  *     npm run admin:password -- --generate         # makes up a strong one and prints it once
- *     npm run admin:password -- --env-file /path/to/env --generate --password-out /path/to/file
+ *     npm run admin:password -- --file /path/to/env --generate --password-out /path/to/file
  *
  * Writes ADMIN_USERNAME, ADMIN_PASSWORD_HASH and ADMIN_SESSION_SECRET to an env
  * file (default: `.env.local`, which Next loads and git ignores). Only a hash
@@ -26,7 +26,7 @@ const option = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const envFile = path.resolve(option("env-file") ?? ".env.local");
+const envFile = path.resolve(option("file") ?? ".env.local");
 const username = option("username") ?? "admin";
 const passwordOut = option("password-out");
 

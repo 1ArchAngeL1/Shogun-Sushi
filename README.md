@@ -40,7 +40,7 @@ a strong password). To change the password on the server:
 
 ```bash
 cd ~/deploy/shogun-sushi/current
-node scripts/set-admin-password.mjs --env-file ../../shared/env
+node scripts/set-admin-password.mjs --file ../../shared/env
 sudo systemctl restart shogunsushi
 ```
 
