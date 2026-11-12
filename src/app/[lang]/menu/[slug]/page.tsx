@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
@@ -7,9 +6,10 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { ItemArt } from "@/components/ItemArt";
 import { PineBranch } from "@/components/SumiE";
 import { PriceTag } from "@/components/PriceTag";
+import { Photo } from "@/components/Photo";
 import { badgeColor } from "@/lib/menu";
 import { getMenuData } from "@/lib/menu-store";
-import { blurFor } from "@/lib/productImageBlur";
+import { getMediaManifest, mediaFor } from "@/lib/media";
 import { isVisibleNow, nowMinutesInTz } from "@/lib/availability";
 import { getDictionary, hasLocale, t } from "@/lib/i18n";
 
@@ -45,7 +45,10 @@ export default async function ItemPage(
 ) {
   const { lang, slug } = await props.params;
   if (!hasLocale(lang)) notFound();
-  const { categories, items } = await getMenuData();
+  const [{ categories, items }, media] = await Promise.all([
+    getMenuData(),
+    getMediaManifest(),
+  ]);
   const item = items.find((m) => m.slug === slug);
   if (!item) notFound();
 
@@ -60,7 +63,6 @@ export default async function ItemPage(
   const category = categories.find((c) => c.id === item.category);
   const catLabel = category ? t(category.label, lang) : item.category;
   const photo = item.image ?? null;
-  const photoBlur = blurFor(photo);
   const related = items
     .filter((m) => m.category === item.category && m.slug !== item.slug)
     .slice(0, 3);
@@ -93,14 +95,15 @@ export default async function ItemPage(
           {/* Hero visual */}
           {photo ? (
             <div className="relative aspect-square bg-shogun-cream border border-shogun-black/15 rounded-3xl overflow-hidden shadow-[0_28px_60px_-40px_rgba(0,0,0,0.35)]">
-              <Image
+              <Photo
                 src={photo}
+                media={mediaFor(media, photo)}
                 alt={t(item.name, lang)}
-                fill
-                sizes="(max-width: 768px) 100vw, 50vw"
-                preload
-                placeholder={photoBlur ? "blur" : "empty"}
-                blurDataURL={photoBlur}
+                // Full width minus the page gutters on phones (under-stated
+                // for 3x screens, as on the menu cards); half of the 1152px
+                // container from `md` up.
+                sizes="(max-width: 768px) and (-webkit-min-device-pixel-ratio: 2.5) 70vw, (max-width: 768px) 92vw, 552px"
+                priority
                 className={`object-contain p-6 md:p-10 ${
                   itemUnavailable ? "grayscale opacity-70" : ""
                 }`}
@@ -240,13 +243,11 @@ export default async function ItemPage(
                 >
                   {relatedPhoto ? (
                     <div className="relative aspect-[4/3] bg-shogun-cream border-b border-shogun-black/10 overflow-hidden">
-                      <Image
+                      <Photo
                         src={relatedPhoto}
+                        media={mediaFor(media, relatedPhoto)}
                         alt={t(r.name, lang)}
-                        fill
-                        sizes="(max-width: 640px) 92vw, 352px"
-                        placeholder={blurFor(relatedPhoto) ? "blur" : "empty"}
-                        blurDataURL={blurFor(relatedPhoto)}
+                        sizes="(max-width: 640px) and (-webkit-min-device-pixel-ratio: 2.5) 66vw, (max-width: 640px) 92vw, 352px"
                         className={`object-contain p-3 ${
                           rUnavailable ? "grayscale opacity-70" : ""
                         }`}

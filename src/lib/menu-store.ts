@@ -10,6 +10,8 @@ import {
   type StoredItem,
 } from "./menu";
 import { productImage } from "./menuImages";
+import { DATA_DIR } from "./media";
+import { writeFileAtomic } from "./media/core.mjs";
 import { en } from "./dictionaries/en";
 import { ka } from "./dictionaries/ka";
 
@@ -26,12 +28,10 @@ import { ka } from "./dictionaries/ka";
 
 export type { MenuData, StoredCategory, StoredItem } from "./menu";
 
-// Where the editable menu is persisted. Defaults to `<project>/data`, but can be
-// pointed at a writable location via the `MENU_DATA_DIR` env var. On self-hosted
-// or containerized deployments the app directory is often read-only or owned by
-// another user, so set MENU_DATA_DIR to a writable volume (e.g. /var/lib/shogun).
-const DATA_DIR =
-  process.env.MENU_DATA_DIR?.trim() || path.join(process.cwd(), "data");
+// Where the editable menu is persisted. `DATA_DIR` defaults to `<project>/data`
+// and can be pointed elsewhere with the `MENU_DATA_DIR` env var — in production
+// it is a directory outside the release, so the menu, the uploads and the photo
+// variants all survive a deploy.
 const DATA_FILE = path.join(DATA_DIR, "menu.json");
 
 /** Build the initial dataset from the original static menu + dictionaries. */
@@ -77,7 +77,9 @@ export async function getMenuData(): Promise<MenuData> {
 
 export async function saveMenuData(data: MenuData): Promise<void> {
   await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(DATA_FILE, JSON.stringify(data, null, 2), "utf8");
+  // Temp file + rename: a crash or a full disk mid-write can't leave the live
+  // menu truncated, and a page render never reads a half-written file.
+  await writeFileAtomic(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
 // ── Read helpers used by the public pages ───────────────────────────────

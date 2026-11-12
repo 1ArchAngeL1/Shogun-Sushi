@@ -1,6 +1,5 @@
-import Image from "next/image";
 import Link from "next/link";
-import logoSrc from "../../public/logo.png";
+import logoSrc from "@/assets/brand/logo-480.webp";
 import treeSrc from "../../public/shogun-tree.png";
 import type {Locale} from "@/lib/i18n.client";
 import type {Dictionary} from "@/lib/dictionaries/en";
@@ -15,20 +14,28 @@ export function SiteFooter({
     return (
         <footer className="relative bg-shogun-cream text-shogun-charcoal border-t border-shogun-black/10">
             <div className="relative mx-auto max-w-6xl px-6 py-12 grid gap-10 md:grid-cols-4">
-                <Image
-                    src={treeSrc}
+                {/* Both footer images are far below the fold: plain lazy <img>s of
+                    pre-sized static files, cached immutably by their content hash. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                    src={treeSrc.src}
+                    width={treeSrc.width}
+                    height={treeSrc.height}
                     alt=""
                     aria-hidden
-                    placeholder="blur"
-                    sizes="(max-width: 768px) 120px, 220px"
+                    loading="lazy"
+                    decoding="async"
                     className="absolute right-2 sm:right-4 top-6 bottom-6 w-auto h-[calc(100%-3rem)] object-contain object-right opacity-60 md:opacity-90 pointer-events-none select-none"
                 />
                 <div className="md:col-span-1">
-                    <Image
-                        src={logoSrc}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                        src={logoSrc.src}
+                        width={logoSrc.width}
+                        height={logoSrc.height}
                         alt="Shogun Sushi"
-                        placeholder="blur"
-                        sizes="(max-width: 640px) 200px, 280px"
+                        loading="lazy"
+                        decoding="async"
                         className="h-20 sm:h-24 w-auto select-none"
                     />
                 </div>

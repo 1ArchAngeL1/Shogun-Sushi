@@ -1,16 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
+import { UPLOAD_DIR } from "@/lib/media";
 
 /**
- * Serves images uploaded through the admin panel.
+ * Serves the stored originals of images uploaded through the admin panel.
  *
- * Uploaded files live in `data/uploads` (outside `public/`) because `next start`
- * snapshots the `public/` directory at boot and won't serve files added later.
- * This handler streams them at request time instead.
+ * Uploaded files live in the data directory (outside `public/`) because
+ * `next start` snapshots `public/` at boot and won't serve files added later.
+ *
+ * The public pages don't normally link here: they use the pre-generated
+ * variants under /media. This is the fallback for an upload that has none
+ * (SVG, GIF), and what the admin panel shows for those.
  */
-
-const UPLOAD_DIR = path.join(process.cwd(), "data", "uploads");
 
 const CONTENT_TYPE: Record<string, string> = {
   ".png": "image/png",

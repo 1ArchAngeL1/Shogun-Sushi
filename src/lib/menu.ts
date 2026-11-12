@@ -49,8 +49,9 @@ export type MenuItem = {
   // "on sale": `price` is shown struck through and `salePrice` is the new price.
   salePrice?: number | null;
   badges?: Badge[];
-  // Path to the product image, usable directly as a `next/image` src
-  // (e.g. "/uploads/foo.png"). Null/undefined falls back to generated art.
+  // Path to the product image (e.g. "/api/uploads/foo.webp"). Pages look up
+  // its pre-generated variants by this path — see `lib/media.ts`.
+  // Null/undefined falls back to generated art.
   image?: string | null;
   // Optional time-of-day visibility window. Null/undefined (or `timed: false`)
   // means the item is always visible. See `Availability`.

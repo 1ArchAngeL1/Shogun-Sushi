@@ -1,8 +1,21 @@
-import Image from "next/image";
-import logoSrc from "../../public/logo.png";
+import logoSrc from "@/assets/brand/logo-480.webp";
 import type { MenuItem } from "@/lib/menu";
-import { blurFor } from "@/lib/productImageBlur";
+import type { MediaEntry } from "@/lib/media/key.mjs";
+import { Photo } from "./Photo";
 import { PriceTag } from "./PriceTag";
+
+/**
+ * How wide a card's photo is drawn: one card per row on phones, two from `sm`,
+ * three inside the 1152px container from `lg`.
+ *
+ * The first rule is a deliberate under-statement for 3x phone screens. Taken
+ * literally they would fetch a ~1080px file for a 360px-wide card; telling the
+ * browser 66vw lands them on the 800px variant instead — still over 2x, which
+ * is past the point where a food photo looks any sharper, at half the bytes.
+ */
+const CARD_SIZES =
+  "(max-width: 640px) and (-webkit-min-device-pixel-ratio: 2.5) 66vw, " +
+  "(max-width: 640px) 92vw, (max-width: 1024px) 46vw, 352px";
 
 /** Small inline clock glyph used on time-restricted items. */
 function ClockIcon({ className }: { className?: string }) {
@@ -22,6 +35,7 @@ function ClockIcon({ className }: { className?: string }) {
 
 export function FlipCard({
   item,
+  media,
   index,
   name,
   ingredients,
@@ -29,8 +43,11 @@ export function FlipCard({
   unavailableLabel,
   availableLabel,
   eager = false,
+  priority = false,
 }: {
   item: MenuItem;
+  /** Pre-generated variants of `item.image`, from `mediaFor()`. */
+  media: MediaEntry | null;
   index: number;
   name: string;
   ingredients: string[];
@@ -42,9 +59,10 @@ export function FlipCard({
   availableLabel?: string;
   /** Set on the handful of cards above the fold so they skip lazy-loading. */
   eager?: boolean;
+  /** Set on the very first card: its photo is what the visitor is waiting for. */
+  priority?: boolean;
 }) {
   const photo = item.image ?? null;
-  const blur = blurFor(photo);
   const win = item.availability;
   const windowText =
     win && win.timed ? `${win.from}–${win.to}` : null;
@@ -63,26 +81,26 @@ export function FlipCard({
           "disabled" badge; the serving hours show in the info section below. */}
       <div className="relative aspect-[4/3] overflow-hidden bg-shogun-cream">
         {photo ? (
-          <Image
+          <Photo
             src={photo}
+            media={media}
             alt={name}
-            fill
-            // One card per row on phones, two from `sm`, three inside the
-            // 1152px container from `lg` — never the full viewport width.
-            sizes="(max-width: 640px) 92vw, (max-width: 1024px) 46vw, 352px"
-            loading={eager ? "eager" : "lazy"}
-            placeholder={blur ? "blur" : "empty"}
-            blurDataURL={blur}
+            sizes={CARD_SIZES}
+            eager={eager}
+            priority={priority}
             className="object-contain p-2"
           />
         ) : (
           <div className="absolute inset-0 grid place-items-center px-6 py-4">
-            <Image
-              src={logoSrc}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={logoSrc.src}
+              width={logoSrc.width}
+              height={logoSrc.height}
               alt=""
               aria-hidden
-              placeholder="blur"
-              sizes="(max-width: 640px) 60vw, 220px"
+              loading="lazy"
+              decoding="async"
               className="h-20 sm:h-24 w-auto select-none object-contain"
             />
           </div>

@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,6 +12,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { saleOf } from "@/lib/menu";
+import { mediaKey, nearestWidth, variantUrl } from "@/lib/media/key.mjs";
 import type {
   Availability,
   MenuData,
@@ -21,18 +24,30 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 
 const LOCALE_LABEL: Record<string, string> = { en: "English", ka: "ქართული" };
 
+/** What the dashboard knows about a photo's pre-generated variants. */
+type Thumb = { id: string; widths: number[] };
+type ThumbIndex = Record<string, Thumb>;
+
 /**
- * Thumbnail URL for the admin previews. These are plain `<img>` tags (the paths
- * are arbitrary strings typed into the editor, not statically known), so they
- * would otherwise pull the full-size photo into a 48px box — ~50 of them per
- * page load. Routing through the image optimizer serves a few KB instead.
- * `width` must be one of the `imageSizes` in next.config.js.
+ * Photo variants by image path, plus a way to add the entry returned by a fresh
+ * upload. Shared through context because the previews sit several components
+ * below the dashboard root.
  */
-function thumbUrl(src: string, width: 64 | 128): string {
-  // The optimizer rejects SVG unless `dangerouslyAllowSVG` is on, and a vector
-  // needs no resizing anyway.
-  if (src.toLowerCase().endsWith(".svg")) return src;
-  return `/_next/image?url=${encodeURIComponent(src)}&w=${width}&q=75`;
+const ThumbsContext = createContext<{
+  thumbs: ThumbIndex;
+  addThumb: (path: string, thumb: Thumb) => void;
+}>({ thumbs: {}, addThumb: () => {} });
+
+/**
+ * Thumbnail URL for the admin previews. Without this the list would pull ~80
+ * full-size photos into 48px boxes; the smallest pre-generated variant is a few
+ * KB. Images with no variants (SVG, GIF) are shown as stored.
+ */
+function useThumbUrl(src: string | null | undefined): string | null {
+  const { thumbs } = useContext(ThumbsContext);
+  if (!src) return null;
+  const thumb = thumbs[mediaKey(src)];
+  return thumb ? variantUrl(thumb.id, nearestWidth(thumb, 256)) : src;
 }
 
 /** useLayoutEffect that degrades to useEffect during SSR (avoids the warning). */
@@ -41,15 +56,26 @@ const useIsoLayoutEffect =
 
 export function AdminDashboard({
   initialData,
+  initialThumbs,
   badges,
   locales,
 }: {
   initialData: MenuData;
+  initialThumbs: ThumbIndex;
   badges: string[];
   locales: string[];
 }) {
   const router = useRouter();
   const [data, setData] = useState<MenuData>(initialData);
+  const [thumbs, setThumbs] = useState<ThumbIndex>(initialThumbs);
+  const thumbsContext = useMemo(
+    () => ({
+      thumbs,
+      addThumb: (path: string, thumb: Thumb) =>
+        setThumbs((prev) => ({ ...prev, [mediaKey(path)]: thumb })),
+    }),
+    [thumbs],
+  );
   const [dirty, setDirty] = useState(false);
   const [tab, setTab] = useState<"items" | "categories">("items");
   const [saveState, setSaveState] = useState<SaveState>("idle");
@@ -175,12 +201,14 @@ export function AdminDashboard({
         {tab === "categories" ? (
           <CategoriesPanel data={data} mutate={mutate} locales={locales} />
         ) : (
-          <ItemsPanel
-            data={data}
-            mutate={mutate}
-            locales={locales}
-            badges={badges}
-          />
+          <ThumbsContext.Provider value={thumbsContext}>
+            <ItemsPanel
+              data={data}
+              mutate={mutate}
+              locales={locales}
+              badges={badges}
+            />
+          </ThumbsContext.Provider>
         )}
       </main>
     </div>
@@ -657,6 +685,7 @@ function ItemCard({
 }) {
   // All field edits locate the item by its current slug.
   const slug = item.slug;
+  const thumb = useThumbUrl(item.image);
   const setField = (fn: (it: StoredItem) => void) =>
     mutate((d) => {
       const target = d.items.find((x) => x.slug === slug);
@@ -681,10 +710,10 @@ function ItemCard({
       {/* Summary row */}
       <div className="flex items-center gap-3 p-3">
         <div className="h-12 w-12 shrink-0 rounded-lg bg-shogun-ink overflow-hidden grid place-items-center">
-          {item.image ? (
+          {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={thumbUrl(item.image, 64)}
+              src={thumb}
               alt=""
               loading="lazy"
               decoding="async"
@@ -916,6 +945,8 @@ function ImageField({
 }) {
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const { addThumb } = useContext(ThumbsContext);
+  const thumb = useThumbUrl(value);
 
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -936,6 +967,7 @@ function ImageField({
         setErr(body.error ?? "Upload failed.");
         return;
       }
+      if (body.media) addThumb(body.path, body.media);
       onChange(body.path);
     } catch {
       setErr("Network error during upload.");
@@ -951,10 +983,10 @@ function ImageField({
       </div>
       <div className="flex items-center gap-4 flex-wrap">
         <div className="h-24 w-24 rounded-lg bg-shogun-ink overflow-hidden grid place-items-center border border-white/10">
-          {value ? (
+          {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={thumbUrl(value, 128)}
+              src={thumb}
               alt=""
               decoding="async"
               className="h-full w-full object-contain"

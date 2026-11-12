@@ -1,56 +1,122 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Shogun Sushi
 
-## Getting Started
+The restaurant's menu site: a bilingual (Georgian / English) [Next.js](https://nextjs.org)
+app with a small admin panel for editing the menu. Live at <https://shogunsushi.ge>.
 
-First, run the development server:
+- **Public pages** — `/[lang]` (landing + full menu), `/[lang]/menu`,
+  `/[lang]/menu/[slug]`, `/[lang]/qr` (printable table QR codes).
+- **Admin panel** — `/admin`: categories, items, prices, sale prices, badges,
+  serving hours and photos.
+- **No database.** The menu is one JSON file, seeded from `src/lib/menu.ts` on
+  first run. It, the uploaded photos and the generated photo sizes live in the
+  **data directory**: `./data` by default, or `MENU_DATA_DIR`.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+> Next.js 16 differs from older versions in places — see `AGENTS.md` and the docs
+> bundled in `node_modules/next/dist/docs/` before changing framework-level code.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Product photography
-
-Menu photos are served as pre-compressed WebP. The originals (2880px PNGs, ~4.5 MB
-each) live in `assets-src/` — git-ignored, and not deployed, because `next/image`
-would otherwise have to decode a full-size PNG on the first request for every
-width it serves.
-
-After dropping new photos into `assets-src/product-photos/`, run:
+## Running locally
 
 ```bash
-npm run optimize:images
+npm install
+npm run admin:password      # once: choose the admin login (writes .env.local)
+npm run dev                 # http://localhost:3000
 ```
 
-That writes the web-facing `.webp` files into `public/სუში გლოვოსთვის/`, regenerates
-the inline blur placeholders in `src/lib/productImageBlur.ts`, and repoints any
-matching paths in the menu store. Commit the `.webp` files and the blur module.
+`npm run build && npm start` runs the production build.
 
-Images uploaded through the admin panel are compressed the same way on the way in,
-so nothing else needs doing for those.
+## Admin login
 
-## Learn More
+There is no built-in account. The login is configured by three environment
+variables, and until they are set nobody can sign in:
 
-To learn more about Next.js, take a look at the following resources:
+| Variable               | Meaning                                         |
+| ---------------------- | ----------------------------------------------- |
+| `ADMIN_USERNAME`       | Login name (defaults to `admin`)                |
+| `ADMIN_PASSWORD_HASH`  | scrypt hash of the password — never the password |
+| `ADMIN_SESSION_SECRET` | Random key that signs the session cookie        |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+`npm run admin:password` writes all three (add `-- --generate` to have it invent
+a strong password). To change the password on the server:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+cd ~/deploy/shogun-sushi/current
+node scripts/set-admin-password.mjs --env-file ../../shared/env
+sudo systemctl restart shogunsushi
+```
 
-## Deploy on Vercel
+Sessions last 7 days. Add `--rotate-secret` to sign everyone out immediately.
+Eight wrong passwords from one address lock that address out for ten minutes.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## How photos are served
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Nothing is resized while a visitor waits. Every photo is turned into a set of
+fixed-width WebP files **once** — when it is uploaded, or during `npm run build`
+— and pages link straight to those files (`/media/<hash>-<width>.webp`).
+
+A page load goes like this:
+
+1. The HTML carries a ~170-byte preview of every photo, and the header logo
+   itself, inline. They are on screen with the first paint, before any image
+   request has been made.
+2. The browser picks the smallest file that is sharp on its screen (`srcset`)
+   and draws it over the preview. Photos further down load as they are scrolled
+   near.
+3. Files are named by a hash of their content and served as immutable, so a
+   returning visitor downloads no photos at all.
+
+The pieces: `src/lib/media/core.mjs` (generator), `src/lib/media.ts` (lookup),
+`src/components/Photo.tsx` (markup), `src/app/media/[name]/route.ts` (serving).
+
+`next/image`'s on-request optimizer is switched off (`images.unoptimized`). It
+previously re-encoded multi-megabyte originals for every visitor, and after
+weeks of uptime individual images stopped responding altogether.
+
+### Adding photos
+
+- **Through the admin panel** — just upload. The sizes are generated on the spot.
+- **To the repository** — drop the originals into `assets-src/product-photos/`
+  (git-ignored), run `npm run optimize:images`, and commit the `.webp` files it
+  writes to `public/სუში გლოვოსთვის/`. The next build generates their sizes.
+- **Logo or seigaiha pattern changed** — `npm run brand:build`, commit the result.
+
+`npm run media` regenerates any missing photo sizes by hand; it is safe to run
+at any time and skips whatever already exists.
+
+## Deployment
+
+The site runs on the Urbancare VM behind nginx, as the `shogunsushi` systemd
+service, from `/home/urbancare/deploy/shogun-sushi`:
+
+```
+releases/<timestamp>-<sha>/   one self-contained build per deploy
+current  -> releases/…        what the service runs
+previous -> releases/…        the one before
+shared/data/                  menu.json, uploads/, media/   ← the only state
+shared/env                    admin login variables
+```
+
+To deploy what is on `main`:
+
+```bash
+ssh urbancare '~/deploy/shogun-sushi/current/deploy/deploy.sh'
+```
+
+It builds a new release in its own directory, smoke-tests it on a side port
+against the real data, flips `current`, restarts the service (a second or two of
+downtime) and rolls back by itself if the new release doesn't answer. Pass a
+branch, tag or commit to deploy something other than `main`.
+
+To roll back by hand: point `current` at another directory under `releases/`
+and `sudo systemctl restart shogunsushi`.
+
+`deploy/root-setup.sh` is the one-time, root-only part (systemd unit, restart
+permission, data ownership). `deploy/backup.sh` runs nightly from cron and keeps
+14 daily snapshots of the menu and uploads in `~/backups/shogun-sushi/` — on the
+same disk, so it guards against a bad edit, not against losing the server.
+
+## Other settings
+
+| Variable        | Default        | Meaning                                         |
+| --------------- | -------------- | ----------------------------------------------- |
+| `MENU_DATA_DIR` | `./data`       | Where the menu, uploads and photo sizes live    |
+| `RESTAURANT_TZ` | `Asia/Tbilisi` | Clock used for items with limited serving hours |

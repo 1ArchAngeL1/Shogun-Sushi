@@ -1,0 +1,41 @@
+# Installed to /etc/systemd/system/ by deploy/root-setup.sh.
+
+[Unit]
+Description=Shogun Sushi (Next.js)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+# Files the app writes (menu.json, uploads) stay group-writable, so the deploy
+# user — the directory's group — can back them up and regenerate photo variants.
+UMask=0002
+
+# `current` is a symlink that deploy.sh re-points at each new release.
+WorkingDirectory=/home/urbancare/deploy/shogun-sushi/current
+Environment=NODE_ENV=production
+Environment=MENU_DATA_DIR=/home/urbancare/deploy/shogun-sushi/shared/data
+# ADMIN_USERNAME / ADMIN_PASSWORD_HASH / ADMIN_SESSION_SECRET
+EnvironmentFile=/home/urbancare/deploy/shogun-sushi/shared/env
+
+# Bound to loopback: nginx is the only way in.
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3011
+
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# This server is shared with other production apps. The site idles around
+# 150 MB; if it ever grows far past that, restart it rather than let it squeeze
+# its neighbours.
+MemoryHigh=500M
+MemoryMax=700M
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

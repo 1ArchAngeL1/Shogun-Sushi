@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Bebas_Neue, Inter, Caveat, Noto_Sans_Georgian } from "next/font/google";
+import { Bebas_Neue, Inter, Noto_Sans_Georgian } from "next/font/google";
+import { PhotoPreviewCleanup } from "@/components/PhotoPreviewCleanup";
 import { getDictionary, hasLocale, locales, localeMeta } from "@/lib/i18n";
 import "../globals.css";
 
@@ -12,11 +13,6 @@ const display = Bebas_Neue({
 
 const body = Inter({
   variable: "--font-body",
-  subsets: ["latin"],
-});
-
-const brush = Caveat({
-  variable: "--font-brush",
   subsets: ["latin"],
 });
 
@@ -49,10 +45,11 @@ export default async function LangLayout(props: LayoutProps<"/[lang]">) {
   return (
     <html
       lang={localeMeta[lang].htmlLang}
-      className={`${display.variable} ${body.variable} ${brush.variable} ${georgian.variable} h-full antialiased`}
+      className={`${display.variable} ${body.variable} ${georgian.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-shogun-cream text-shogun-black">
         {props.children}
+        <PhotoPreviewCleanup />
       </body>
     </html>
   );

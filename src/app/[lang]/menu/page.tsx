@@ -7,6 +7,7 @@ import { FlipCard } from "@/components/FlipCard";
 import { categoryEmoji } from "@/components/ItemArt";
 import { PineBranch, CliffPagoda } from "@/components/SumiE";
 import { getMenuData } from "@/lib/menu-store";
+import { getMediaManifest, mediaFor } from "@/lib/media";
 import { isVisibleNow, nowMinutesInTz } from "@/lib/availability";
 import { getDictionary, hasLocale, t } from "@/lib/i18n";
 
@@ -26,7 +27,12 @@ export default async function MenuPage(props: PageProps<"/[lang]/menu">) {
   const { lang } = await props.params;
   if (!hasLocale(lang)) notFound();
   const dict = await getDictionary(lang);
-  const { categories, items } = await getMenuData();
+  const [{ categories, items }, media] = await Promise.all([
+    getMenuData(),
+    getMediaManifest(),
+  ]);
+  // The first category that actually has items is the one at the top of the page.
+  const firstCat = categories.find((c) => items.some((m) => m.category === c.id));
   // Time-restricted items are still shown, just dimmed as "unavailable" when
   // outside their window. Evaluate once against the restaurant clock.
   const nowMin = nowMinutesInTz();
@@ -85,7 +91,7 @@ export default async function MenuPage(props: PageProps<"/[lang]/menu">) {
 
       {/* ─── Category sections ────────────────────────── */}
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-12 md:py-16 space-y-20">
-        {categories.map((cat, catIndex) => {
+        {categories.map((cat) => {
           const catItems = items.filter((m) => m.category === cat.id);
           if (catItems.length === 0) return null;
           return (
@@ -105,6 +111,7 @@ export default async function MenuPage(props: PageProps<"/[lang]/menu">) {
                   <FlipCard
                     key={item.slug}
                     item={item}
+                    media={mediaFor(media, item.image)}
                     index={i}
                     name={t(item.name, lang)}
                     ingredients={t(item.ingredients, lang)}
@@ -112,9 +119,10 @@ export default async function MenuPage(props: PageProps<"/[lang]/menu">) {
                     unavailableLabel={dict.availability.unavailable}
                     availableLabel={dict.availability.available}
                     // The first row of the first section is above the fold, so
-                    // let it load immediately instead of waiting for the lazy
-                    // observer to fire after hydration.
-                    eager={catIndex === 0 && i < 3}
+                    // it loads immediately instead of waiting to be scrolled
+                    // near; the very first photo is also preloaded.
+                    eager={cat === firstCat && i < 3}
+                    priority={cat === firstCat && i === 0}
                   />
                 ))}
               </div>
