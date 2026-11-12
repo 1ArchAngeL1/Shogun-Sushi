@@ -6,6 +6,7 @@
 #     ~/deploy/shogun-sushi/current/deploy/deploy.sh            # deploys origin/main
 #     ~/deploy/shogun-sushi/current/deploy/deploy.sh <ref>      # a branch, tag or commit
 #     PREPARE_ONLY=1 .../deploy.sh <ref>                        # build + test, don't switch
+#     SKIP_FETCH=1 .../deploy.sh <ref>                          # don't contact GitHub first
 #
 # Layout (same convention as the other apps on this box):
 #
@@ -45,7 +46,9 @@ flock -n 9 || { echo "Another deploy is running."; exit 1; }
 # ── Fetch ────────────────────────────────────────────────────────────────
 if [ ! -d "$APP_DIR/repo.git" ]; then
   git clone --quiet --mirror "$REPO_URL" "$APP_DIR/repo.git"
-else
+elif [ "${SKIP_FETCH:-0}" != 1 ]; then
+  # SKIP_FETCH=1 deploys a commit that was pushed straight into repo.git over
+  # SSH and isn't on GitHub (yet); a normal fetch would prune it.
   git --git-dir="$APP_DIR/repo.git" fetch --quiet --prune origin '+refs/*:refs/*'
 fi
 # In a mirror, branches live at refs/heads/*: accept "origin/main" as "main".
