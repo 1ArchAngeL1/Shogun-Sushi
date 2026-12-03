@@ -1569,19 +1569,16 @@ function ItemCard({
 
           <div className="grid sm:grid-cols-2 gap-3">
             {locales.map((loc) => (
-              <LabeledTextarea
+              <LabeledLines
                 key={loc}
                 label={`Ingredients (${LOCALE_LABEL[loc] ?? loc}) — one per line`}
-                value={(
+                value={
                   item.ingredients[loc as keyof typeof item.ingredients] ?? []
-                ).join("\n")}
-                onChange={(v) =>
+                }
+                onChange={(lines) =>
                   setField(
                     (it) =>
-                      ((it.ingredients as Record<string, string[]>)[loc] = v
-                        .split("\n")
-                        .map((s) => s.trim())
-                        .filter(Boolean)),
+                      ((it.ingredients as Record<string, string[]>)[loc] = lines),
                   )
                 }
               />
@@ -1964,6 +1961,58 @@ function LabeledTextarea({
         className={`${inputCls} resize-y`}
       />
     </label>
+  );
+}
+
+/** Non-empty, trimmed lines: how a list field is stored. */
+function toLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function sameLines(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((s, i) => s === b[i]);
+}
+
+/**
+ * A textarea edited as text but stored as a list, one entry per line.
+ *
+ * The box keeps exactly what was typed — a fresh empty line after Enter, a
+ * space at the end of "Soy " — and only the cleaned-up list goes to the menu.
+ * Rebuilding the text from the list on every keystroke would delete those as
+ * they're typed. The text is replaced only when the list changes from outside
+ * (discarding the draft, restoring a version).
+ */
+function LabeledLines({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string[];
+  onChange: (lines: string[]) => void;
+}) {
+  const [text, setText] = useState(() => value.join("\n"));
+  // The list as this box last saw it, to tell outside changes from our own.
+  const [seen, setSeen] = useState(value);
+  if (!sameLines(value, seen)) {
+    setSeen(value);
+    if (!sameLines(value, toLines(text))) setText(value.join("\n"));
+  }
+
+  return (
+    <LabeledTextarea
+      label={label}
+      value={text}
+      onChange={(next) => {
+        const lines = toLines(next);
+        setText(next);
+        setSeen(lines);
+        onChange(lines);
+      }}
+    />
   );
 }
 
