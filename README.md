@@ -6,7 +6,7 @@ app with a small admin panel for editing the menu. Live at <https://shogunsushi.
 - **Public pages** — `/[lang]` (landing + full menu), `/[lang]/menu`,
   `/[lang]/menu/[slug]`, `/[lang]/qr` (printable table QR codes).
 - **Admin panel** — `/admin`: categories, items, prices, sale prices, badges,
-  serving hours and photos.
+  serving hours and photos. Edits are a draft until published — see below.
 - **No database.** The menu is one JSON file, seeded from `src/lib/menu.ts` on
   first run. It, the uploaded photos and the generated photo sizes live in the
   **data directory**: `./data` by default, or `MENU_DATA_DIR`.
@@ -46,6 +46,31 @@ sudo systemctl restart shogunsushi
 
 Sessions last 7 days. Add `--rotate-secret` to sign everyone out immediately.
 Eight wrong passwords from one address lock that address out for ten minutes.
+
+## Editing, publishing and rolling back the menu
+
+Nothing the admin changes reaches the site until they press **Publish**.
+
+1. **Edit.** Every change in the admin panel is saved to a draft a moment after
+   it is made (`menu-draft.json`). The draft survives closing the browser.
+   Changed items are marked *NEW* / *EDITED*, and a bar at the top counts what
+   is waiting.
+2. **Publish.** A dialog lists every change ("Salmon Nigiri: 9.9 ₾ → 11.5 ₾",
+   "Removed …"). Confirming checks the draft and replaces the live menu in one
+   atomic file swap, so visitors see either the old menu or the new one in
+   full, never a mix. A draft that wouldn't pass the checks (say, two items with
+   the same slug) is kept, but can't be published until it's fixed.
+3. **Roll back.** The *History* tab lists the last 50 menus that were live,
+   with what changed in each. *Restore* shows what it would change, then puts
+   that version live immediately. A restore is recorded too, so it can be
+   undone the same way. A draft in progress is left alone.
+
+*Discard draft* throws the draft away and reloads the live menu into the editor.
+If two browser tabs edit at once, the second to save is told to reload rather
+than silently overwriting the first.
+
+The pieces: `src/lib/menu-publish.ts` (draft, publish, history),
+`src/lib/menu-diff.ts` (the change lists), `src/app/api/admin/menu/`.
 
 ## How photos are served
 
@@ -91,7 +116,8 @@ service, from `/home/urbancare/deploy/shogun-sushi`:
 releases/<timestamp>-<sha>/   one self-contained build per deploy
 current  -> releases/…        what the service runs
 previous -> releases/…        the one before
-shared/data/                  menu.json, uploads/, media/   ← the only state
+shared/data/                  menu.json, menu-draft.json, menu-versions/,
+                              uploads/, media/              ← the only state
 shared/env                    admin login variables
 ```
 
@@ -111,8 +137,10 @@ and `sudo systemctl restart shogunsushi`.
 
 `deploy/root-setup.sh` is the one-time, root-only part (systemd unit, restart
 permission, data ownership). `deploy/backup.sh` runs nightly from cron and keeps
-14 daily snapshots of the menu and uploads in `~/backups/shogun-sushi/` — on the
-same disk, so it guards against a bad edit, not against losing the server.
+14 daily snapshots of the menu (live, draft and history) and uploads in
+`~/backups/shogun-sushi/` — on the same disk, so it guards against a bad edit,
+not against losing the server. For undoing a bad publish, use the admin
+panel's *History* tab first.
 
 ## Other settings
 

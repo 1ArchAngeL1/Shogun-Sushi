@@ -5,7 +5,8 @@
 #
 #     30 3 * * * /home/urbancare/deploy/shogun-sushi/current/deploy/backup.sh
 #
-# Each run creates $BACKUP_DIR/<date>/ holding menu.json and uploads/. Files
+# Each run creates $BACKUP_DIR/<date>/ holding menu.json, the admin's draft
+# (menu-draft.json), the published history (menu-versions/) and uploads/. Files
 # that haven't changed since the previous snapshot are hard links to it, so a
 # fortnight of snapshots costs barely more disk than one. The photo variants
 # (media/) are left out: `npm run media` regenerates them from the uploads.

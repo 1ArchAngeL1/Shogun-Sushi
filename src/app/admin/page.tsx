@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { isAuthed } from "@/lib/admin-auth";
-import { getMenuData } from "@/lib/menu-store";
+import { getAdminState } from "@/lib/menu-publish";
 import { getMediaManifest } from "@/lib/media";
 import { allBadges } from "@/lib/menu";
 import { locales } from "@/lib/i18n.client";
@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function AdminPage() {
   if (!(await isAuthed())) redirect("/admin/login");
 
-  const [data, media] = await Promise.all([getMenuData(), getMediaManifest()]);
+  const [state, media] = await Promise.all([getAdminState(), getMediaManifest()]);
 
   // The dashboard only needs enough to build a thumbnail URL per photo — not
   // the inline previews, which would double the size of the page's payload.
@@ -21,7 +21,7 @@ export default async function AdminPage() {
 
   return (
     <AdminDashboard
-      initialData={data}
+      initialState={state}
       initialThumbs={thumbs}
       badges={allBadges}
       locales={locales as unknown as string[]}

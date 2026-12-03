@@ -1,57 +1,55 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isAuthed } from "@/lib/admin-auth";
-import { getMenuData, saveMenuData } from "@/lib/menu-store";
-import { validateMenuData } from "@/lib/menu-validate";
+import { errorResponse, readJson, unauthorized } from "@/lib/admin-api";
+import {
+  discardDraft,
+  getAdminState,
+  isMenuShaped,
+  saveDraft,
+} from "@/lib/menu-publish";
+
+/**
+ * The admin's draft menu. Nothing written here reaches the public site — that
+ * takes a publish (`./publish`).
+ */
 
 export async function GET() {
-  if (!(await isAuthed())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const data = await getMenuData();
-  return NextResponse.json(data);
+  if (!(await isAuthed())) return unauthorized();
+  return NextResponse.json(await getAdminState());
 }
 
+/** Save the draft. Body: `{ rev, data }`, where `rev` is the draft it replaces. */
 export async function PUT(request: NextRequest) {
-  if (!(await isAuthed())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!(await isAuthed())) return unauthorized();
+  const parsed = await readJson(request);
+  if ("response" in parsed) return parsed.response;
+  const { rev, data } = (parsed.body ?? {}) as { rev?: unknown; data?: unknown };
 
-  let payload: unknown;
-  try {
-    payload = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  let clean;
-  try {
-    clean = validateMenuData(payload);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Invalid menu data.";
-    return NextResponse.json({ error: message }, { status: 400 });
-  }
-
-  try {
-    await saveMenuData(clean);
-  } catch (err) {
-    console.error("[admin/menu] save failed:", err);
-    const code = (err as NodeJS.ErrnoException)?.code;
-    const detail =
-      err instanceof Error ? `${code ? code + ": " : ""}${err.message}` : "";
-    const hint =
-      code === "EACCES"
-        ? " The app's user can't write to the data directory — fix its ownership/permissions or set MENU_DATA_DIR to a writable path."
-        : code === "EROFS"
-          ? " The server's filesystem is read-only, so menu edits can't be persisted here. Set MENU_DATA_DIR to a writable volume."
-          : code === "ENOSPC"
-            ? " The disk is full."
-            : "";
+  if (typeof rev !== "string") {
+    // A dashboard loaded before drafts existed sends the bare menu here.
     return NextResponse.json(
-      { error: `Failed to save menu to disk.${detail ? " " + detail : ""}${hint}` },
-      { status: 500 },
+      { error: "The admin panel has been updated. Reload the page to continue.", conflict: true },
+      { status: 409 },
     );
   }
+  if (!isMenuShaped(data)) {
+    return NextResponse.json({ error: "Invalid menu data." }, { status: 400 });
+  }
 
-  return NextResponse.json({ ok: true, data: clean });
+  try {
+    return NextResponse.json(await saveDraft(data, rev));
+  } catch (err) {
+    return errorResponse(err, "save the draft");
+  }
+}
+
+/** Discard the draft. Query: `?rev=` of the draft being discarded. */
+export async function DELETE(request: NextRequest) {
+  if (!(await isAuthed())) return unauthorized();
+  const rev = request.nextUrl.searchParams.get("rev") ?? "";
+  try {
+    return NextResponse.json(await discardDraft(rev));
+  } catch (err) {
+    return errorResponse(err, "discard the draft");
+  }
 }

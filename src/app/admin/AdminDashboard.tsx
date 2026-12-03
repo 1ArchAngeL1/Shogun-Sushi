@@ -13,6 +13,14 @@ import {
 import { useRouter } from "next/navigation";
 import { saleOf } from "@/lib/menu";
 import { mediaKey, nearestWidth, variantUrl } from "@/lib/media/key.mjs";
+import {
+  countChanges,
+  describeChange,
+  diffMenus,
+  summarizeCounts,
+  type MenuChange,
+} from "@/lib/menu-diff";
+import type { AdminState, VersionMeta } from "@/lib/menu-publish";
 import type {
   Availability,
   MenuData,
@@ -20,13 +28,29 @@ import type {
   StoredItem,
 } from "@/lib/menu";
 
-type SaveState = "idle" | "saving" | "saved" | "error";
+/**
+ * Draft status. Edits are autosaved to the server as a draft shortly after
+ * they're made; none of it reaches the public site until "Publish".
+ *
+ *   saved     the server has everything on screen
+ *   pending   edits waiting for the autosave timer
+ *   saving    a save is in flight
+ *   error     the last save failed; retried automatically
+ *   conflict  the draft moved on elsewhere; editing stops until a reload
+ */
+type DraftStatus = "saved" | "pending" | "saving" | "error" | "conflict";
+
+const AUTOSAVE_DELAY = 700;
+const RETRY_DELAY = 5000;
 
 const LOCALE_LABEL: Record<string, string> = { en: "English", ka: "ქართული" };
 
 /** What the dashboard knows about a photo's pre-generated variants. */
 type Thumb = { id: string; widths: number[] };
 type ThumbIndex = Record<string, Thumb>;
+
+/** How an item or category differs from the live menu, for the list markers. */
+type Mark = { label: "NEW" | "EDITED"; detail: string };
 
 /**
  * Photo variants by image path, plus a way to add the entry returned by a fresh
@@ -54,19 +78,40 @@ function useThumbUrl(src: string | null | undefined): string | null {
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+/** Same output on the server and in the browser, whatever their locales. */
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-GB", {
+    timeZone: "Asia/Tbilisi",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+type Dialog =
+  | { type: "publish" }
+  | { type: "discard" }
+  | { type: "restore"; version: VersionMeta };
+
 export function AdminDashboard({
-  initialData,
+  initialState,
   initialThumbs,
   badges,
   locales,
 }: {
-  initialData: MenuData;
+  initialState: AdminState;
   initialThumbs: ThumbIndex;
   badges: string[];
   locales: string[];
 }) {
   const router = useRouter();
-  const [data, setData] = useState<MenuData>(initialData);
+  const [data, setData] = useState<MenuData>(initialState.draft);
+  const [live, setLive] = useState<MenuData>(initialState.live);
+  const [versions, setVersions] = useState<VersionMeta[]>(initialState.versions);
+  const [liveVersionId, setLiveVersionId] = useState(initialState.liveVersionId);
+  const [problem, setProblem] = useState<string | null>(initialState.problem);
   const [thumbs, setThumbs] = useState<ThumbIndex>(initialThumbs);
   const thumbsContext = useMemo(
     () => ({
@@ -76,65 +121,162 @@ export function AdminDashboard({
     }),
     [thumbs],
   );
-  const [dirty, setDirty] = useState(false);
-  const [tab, setTab] = useState<"items" | "categories">("items");
-  const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [message, setMessage] = useState<string | null>(null);
+  const [tab, setTab] = useState<"items" | "categories" | "history">("items");
+  const [status, setStatus] = useState<DraftStatus>("saved");
+  const [message, setMessage] = useState<{ text: string; tone: "ok" | "error" } | null>(
+    null,
+  );
+  const [dialog, setDialog] = useState<Dialog | null>(null);
 
-  /** Apply an immutable mutation to the whole document. */
-  const mutate = useCallback((fn: (draft: MenuData) => void) => {
-    setData((prev) => {
-      const draft: MenuData = structuredClone(prev);
-      fn(draft);
-      return draft;
-    });
-    setDirty(true);
-    setSaveState("idle");
-    setMessage(null);
-  }, []);
+  // ── Autosave ────────────────────────────────────────────────────────────
+  // The draft the server holds is identified by `rev`; each save sends the rev
+  // it replaces, so two tabs can't silently overwrite each other.
+  const revRef = useRef(initialState.rev);
+  const dataRef = useRef(data);
+  const unsentRef = useRef(false); // edits the server hasn't been sent yet
+  const inFlightRef = useRef(false);
+  const conflictRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function save() {
-    setSaveState("saving");
-    setMessage(null);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const flush = useCallback(async function flush(): Promise<void> {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (inFlightRef.current || !unsentRef.current || conflictRef.current) return;
+
+    inFlightRef.current = true;
+    unsentRef.current = false;
+    setStatus("saving");
+    let retry = false;
     try {
       const res = await fetch("/api/admin/menu", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ rev: revRef.current, data: dataRef.current }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setSaveState("error");
-        setMessage(body.error ?? "Save failed.");
+      if (res.status === 409) {
+        conflictRef.current = true;
+        setStatus("conflict");
+        setMessage({ text: body.error ?? "The draft changed elsewhere.", tone: "error" });
         return;
       }
-      if (body.data) setData(body.data);
-      setDirty(false);
-      setSaveState("saved");
-      setMessage("All changes saved.");
+      if (!res.ok) {
+        unsentRef.current = true;
+        retry = true;
+        setStatus("error");
+        setMessage({ text: body.error ?? "Saving the draft failed.", tone: "error" });
+        return;
+      }
+      revRef.current = body.rev;
+      setProblem(body.problem ?? null);
     } catch {
-      setSaveState("error");
-      setMessage("Network error while saving.");
+      unsentRef.current = true;
+      retry = true;
+      setStatus("error");
+      setMessage({ text: "Network error — the draft isn't saved yet. Retrying…", tone: "error" });
+      return;
+    } finally {
+      inFlightRef.current = false;
+      if (retry) timerRef.current = setTimeout(() => void flush(), RETRY_DELAY);
     }
+    // Edits made while that save was in flight go out next.
+    if (unsentRef.current) {
+      void flush();
+    } else {
+      setStatus("saved");
+      setMessage((m) => (m?.tone === "error" ? null : m));
+    }
+  }, []);
+
+  // Don't let the tab close on edits that haven't reached the server.
+  useEffect(() => {
+    function onBeforeUnload(e: BeforeUnloadEvent) {
+      if (unsentRef.current || inFlightRef.current) e.preventDefault();
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  /** Apply an immutable mutation to the draft, and schedule an autosave. */
+  const mutate = useCallback(
+    (fn: (draft: MenuData) => void) => {
+      if (conflictRef.current) return;
+      setData((prev) => {
+        const draft: MenuData = structuredClone(prev);
+        fn(draft);
+        return draft;
+      });
+      unsentRef.current = true;
+      if (!inFlightRef.current) setStatus("pending");
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => void flush(), AUTOSAVE_DELAY);
+    },
+    [flush],
+  );
+
+  /** Take on the state the server returned after a publish, discard or restore. */
+  function applyState(state: AdminState) {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    unsentRef.current = false;
+    revRef.current = state.rev;
+    setData(state.draft);
+    setLive(state.live);
+    setVersions(state.versions);
+    setLiveVersionId(state.liveVersionId);
+    setProblem(state.problem);
+    setStatus("saved");
   }
 
+  // ── Changes against the live menu ───────────────────────────────────────
+  const changes = useMemo(() => diffMenus(live, data), [live, data]);
+
+  const marks = useMemo(() => {
+    const items = new Map<string, Mark>();
+    const categories = new Map<string, Mark>();
+    for (const ch of changes) {
+      if (ch.kind === "item-added") {
+        items.set(ch.slug, { label: "NEW", detail: "Not on the live site yet" });
+      } else if (ch.kind === "item-changed") {
+        items.set(ch.slug, { label: "EDITED", detail: describeChange(ch) });
+      } else if (ch.kind === "category-added") {
+        categories.set(ch.id, { label: "NEW", detail: "Not on the live site yet" });
+      } else if (ch.kind === "category-renamed") {
+        categories.set(ch.id, { label: "EDITED", detail: describeChange(ch) });
+      }
+    }
+    return { items, categories };
+  }, [changes]);
+
+  const busy = status === "pending" || status === "saving";
+  const locked = status === "conflict";
+
   async function logout() {
+    await flush();
     await fetch("/api/admin/logout", { method: "POST" });
     router.replace("/admin/login");
     router.refresh();
+  }
+
+  function openPublish() {
+    void flush();
+    setDialog({ type: "publish" });
   }
 
   return (
     <div className="min-h-screen">
       {/* ── Top bar ─────────────────────────────────── */}
       <header className="sticky top-0 z-40 bg-shogun-graphite/95 backdrop-blur border-b border-white/10">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 flex items-center gap-4">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 flex items-center gap-4 flex-wrap">
           <div className="font-display tracking-[0.25em] text-shogun-cream">
             SHOGUN <span className="text-shogun-orange">ADMIN</span>
           </div>
 
           <nav className="ml-2 flex gap-1">
-            {(["items", "categories"] as const).map((t) => (
+            {(["items", "categories", "history"] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
@@ -150,33 +292,21 @@ export function AdminDashboard({
           </nav>
 
           <div className="ml-auto flex items-center gap-3">
-            {message && (
-              <span
-                className={`hidden sm:inline text-xs ${
-                  saveState === "error" ? "text-red-400" : "text-emerald-400"
-                }`}
-              >
-                {message}
-              </span>
-            )}
+            <DraftStatusLabel status={status} />
             <a
               href="/"
               target="_blank"
               rel="noreferrer"
               className="text-xs text-shogun-cream/60 hover:text-shogun-cream"
             >
-              View site ↗
+              View live site ↗
             </a>
             <button
-              onClick={save}
-              disabled={saveState === "saving" || !dirty}
-              className="rounded-lg bg-shogun-red hover:bg-shogun-orange transition-colors text-shogun-cream font-display tracking-[0.15em] text-sm px-4 py-2 disabled:opacity-50"
+              onClick={openPublish}
+              disabled={locked || changes.length === 0}
+              className="rounded-lg bg-shogun-red hover:bg-shogun-orange transition-colors text-shogun-cream font-display tracking-[0.15em] text-sm px-4 py-2 disabled:opacity-50 disabled:hover:bg-shogun-red"
             >
-              {saveState === "saving"
-                ? "SAVING…"
-                : dirty
-                  ? "SAVE"
-                  : "SAVED"}
+              {changes.length === 0 ? "UP TO DATE" : `PUBLISH (${changes.length})`}
             </button>
             <button
               onClick={logout}
@@ -186,20 +316,78 @@ export function AdminDashboard({
             </button>
           </div>
         </div>
-        {message && (
+
+        {/* Draft banner: what's waiting, and what's blocking it. */}
+        {locked ? (
+          <div className="bg-red-950/80 border-t border-red-500/30">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6 py-2 flex items-center gap-3 flex-wrap text-sm">
+              <span className="text-red-200">{message?.text}</span>
+              <button
+                onClick={() => window.location.reload()}
+                className="ml-auto rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-100 px-3 py-1 text-xs"
+              >
+                Reload
+              </button>
+            </div>
+          </div>
+        ) : changes.length > 0 ? (
+          <div className="bg-shogun-orange/10 border-t border-shogun-orange/30">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6 py-2 flex items-center gap-3 flex-wrap text-sm">
+              <span className="text-shogun-cream/85">
+                <strong className="text-shogun-orange">Draft:</strong>{" "}
+                {summarizeCounts(countChanges(changes))}. Visitors still see the
+                live menu until you publish.
+              </span>
+              {problem && (
+                <span className="text-red-300">⚠ {problem}</span>
+              )}
+              <div className="ml-auto flex gap-2">
+                <button
+                  onClick={() => setDialog({ type: "discard" })}
+                  className="rounded-lg text-shogun-cream/70 hover:text-shogun-cream hover:bg-white/5 px-3 py-1 text-xs"
+                >
+                  Discard draft
+                </button>
+                <button
+                  onClick={openPublish}
+                  className="rounded-lg bg-shogun-orange/20 hover:bg-shogun-orange/30 text-shogun-cream px-3 py-1 text-xs"
+                >
+                  Review &amp; publish
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {message && !locked && (
           <div
-            className={`sm:hidden px-4 pb-2 text-xs ${
-              saveState === "error" ? "text-red-400" : "text-emerald-400"
+            className={`mx-auto max-w-6xl px-4 sm:px-6 pb-2 text-xs ${
+              message.tone === "error" ? "text-red-400" : "text-emerald-400"
             }`}
           >
-            {message}
+            {message.text}
           </div>
         )}
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 py-8">
-        {tab === "categories" ? (
-          <CategoriesPanel data={data} mutate={mutate} locales={locales} />
+      <main
+        className={`mx-auto max-w-6xl px-4 sm:px-6 py-8 ${
+          locked ? "pointer-events-none opacity-60" : ""
+        }`}
+      >
+        {tab === "history" ? (
+          <HistoryPanel
+            versions={versions}
+            liveVersionId={liveVersionId}
+            onRestore={(version) => setDialog({ type: "restore", version })}
+          />
+        ) : tab === "categories" ? (
+          <CategoriesPanel
+            data={data}
+            mutate={mutate}
+            locales={locales}
+            marks={marks.categories}
+          />
         ) : (
           <ThumbsContext.Provider value={thumbsContext}>
             <ItemsPanel
@@ -207,10 +395,542 @@ export function AdminDashboard({
               mutate={mutate}
               locales={locales}
               badges={badges}
+              marks={marks.items}
             />
           </ThumbsContext.Provider>
         )}
       </main>
+
+      {dialog?.type === "publish" && (
+        <PublishDialog
+          changes={changes}
+          problem={problem}
+          busy={busy}
+          saveFailed={status === "error"}
+          onCancel={() => setDialog(null)}
+          onPublish={async (note) => {
+            const res = await fetch("/api/admin/menu/publish", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ rev: revRef.current, note }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) return body.error ?? "Publishing failed.";
+            applyState(body);
+            setDialog(null);
+            setMessage({ text: "Published — the site now shows the new menu.", tone: "ok" });
+            return null;
+          }}
+        />
+      )}
+
+      {dialog?.type === "discard" && (
+        <ConfirmDialog
+          title="DISCARD DRAFT"
+          confirmLabel="DISCARD"
+          danger
+          busy={busy}
+          onCancel={() => setDialog(null)}
+          onConfirm={async () => {
+            const res = await fetch(
+              `/api/admin/menu?rev=${encodeURIComponent(revRef.current)}`,
+              { method: "DELETE" },
+            );
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) return body.error ?? "Discarding failed.";
+            applyState(body);
+            setDialog(null);
+            setMessage({ text: "Draft discarded — the editor shows the live menu again.", tone: "ok" });
+            return null;
+          }}
+        >
+          <p>
+            This throws away all {changes.length} unpublished change
+            {changes.length === 1 ? "" : "s"} and puts the editor back to the
+            menu that is live now. The live site is not affected.
+          </p>
+        </ConfirmDialog>
+      )}
+
+      {dialog?.type === "restore" && (
+        <RestoreDialog
+          version={dialog.version}
+          live={live}
+          hasDraftChanges={changes.length > 0}
+          // Restoring reloads the editor from the server, so every edit must
+          // have reached it first — including ones whose save failed.
+          busy={status !== "saved"}
+          onCancel={() => setDialog(null)}
+          onRestore={async () => {
+            const res = await fetch("/api/admin/menu/versions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: dialog.version.id }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) return body.error ?? "Restoring failed.";
+            applyState(body);
+            setDialog(null);
+            setMessage({
+              text: `Restored the menu from ${formatTime(dialog.version.at)} — it is live now.`,
+              tone: "ok",
+            });
+            return null;
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function DraftStatusLabel({ status }: { status: DraftStatus }) {
+  const [text, cls] = {
+    saved: ["Draft saved", "text-shogun-cream/40"],
+    pending: ["Editing…", "text-shogun-cream/50"],
+    saving: ["Saving draft…", "text-shogun-cream/50"],
+    error: ["Draft not saved", "text-red-400"],
+    conflict: ["Out of date", "text-red-400"],
+  }[status];
+  return <span className={`hidden sm:inline text-xs ${cls}`}>{text}</span>;
+}
+
+function MarkBadge({ mark }: { mark: Mark | undefined }) {
+  if (!mark) return null;
+  return (
+    <span
+      title={mark.detail}
+      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-display tracking-[0.15em] ${
+        mark.label === "NEW"
+          ? "bg-emerald-500/15 text-emerald-300"
+          : "bg-shogun-orange/15 text-shogun-orange"
+      }`}
+    >
+      {mark.label}
+    </span>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Dialogs
+// ───────────────────────────────────────────────────────────────────────
+
+function Modal({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl bg-shogun-graphite border border-white/10 shadow-2xl"
+      >
+        <h2 className="px-5 pt-5 pb-3 font-display tracking-[0.15em] text-lg text-shogun-cream">
+          {title}
+        </h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Runs an async action from a dialog button: shows progress, and the error the
+ * action returns (a string) if it fails.
+ */
+function useDialogAction() {
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function run(action: () => Promise<string | null>) {
+    setRunning(true);
+    setError(null);
+    try {
+      setError(await action());
+    } catch {
+      setError("Network error — nothing was changed.");
+    } finally {
+      setRunning(false);
+    }
+  }
+  return { running, error, run };
+}
+
+function DialogFooter({
+  error,
+  note,
+  children,
+}: {
+  error: string | null;
+  note?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="px-5 py-4 border-t border-white/10 space-y-3">
+      {note && <p className="text-xs text-shogun-cream/50">{note}</p>}
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      <div className="flex justify-end gap-2">{children}</div>
+    </div>
+  );
+}
+
+const cancelBtn =
+  "rounded-lg px-4 py-2 text-sm text-shogun-cream/70 hover:text-shogun-cream hover:bg-white/5";
+const primaryBtn =
+  "rounded-lg bg-shogun-red hover:bg-shogun-orange transition-colors text-shogun-cream font-display tracking-[0.15em] text-sm px-4 py-2 disabled:opacity-50 disabled:hover:bg-shogun-red";
+
+function ChangeList({ changes }: { changes: MenuChange[] }) {
+  // Prices first: they're what most often goes out by mistake.
+  const order: MenuChange["kind"][] = [
+    "item-changed",
+    "item-added",
+    "item-removed",
+    "category-added",
+    "category-removed",
+    "category-renamed",
+    "categories-reordered",
+    "items-reordered",
+  ];
+  const sorted = [...changes].sort((a, b) => {
+    const pa = a.kind === "item-changed" && a.price ? -1 : order.indexOf(a.kind);
+    const pb = b.kind === "item-changed" && b.price ? -1 : order.indexOf(b.kind);
+    return pa - pb;
+  });
+  return (
+    <ul className="space-y-1.5 text-sm">
+      {sorted.map((ch, i) => (
+        <li key={i} className="flex gap-2">
+          <span
+            className={
+              ch.kind === "item-removed" || ch.kind === "category-removed"
+                ? "text-red-400"
+                : ch.kind === "item-added" || ch.kind === "category-added"
+                  ? "text-emerald-400"
+                  : "text-shogun-orange"
+            }
+          >
+            {ch.kind === "item-removed" || ch.kind === "category-removed"
+              ? "−"
+              : ch.kind === "item-added" || ch.kind === "category-added"
+                ? "+"
+                : "~"}
+          </span>
+          <span className="text-shogun-cream/85">{describeChange(ch)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PublishDialog({
+  changes,
+  problem,
+  busy,
+  saveFailed,
+  onCancel,
+  onPublish,
+}: {
+  changes: MenuChange[];
+  problem: string | null;
+  busy: boolean;
+  saveFailed: boolean;
+  onCancel: () => void;
+  onPublish: (note: string) => Promise<string | null>;
+}) {
+  const [note, setNote] = useState("");
+  const { running, error, run } = useDialogAction();
+  const blocked = busy || saveFailed || !!problem || changes.length === 0;
+
+  return (
+    <Modal title="PUBLISH CHANGES" onClose={running ? () => {} : onCancel}>
+      <div className="px-5 pb-4 overflow-y-auto space-y-4">
+        <p className="text-sm text-shogun-cream/70">
+          {changes.length === 1
+            ? "This change goes live"
+            : `These ${changes.length} changes go live together,`}{" "}
+          the moment you confirm. The current menu is kept in History, so you
+          can roll back.
+        </p>
+        <div className="rounded-xl bg-shogun-ink/60 border border-white/10 p-4">
+          <ChangeList changes={changes} />
+        </div>
+        <label className="block">
+          {fieldLabel("Note (optional) — shown in History")}
+          <input
+            type="text"
+            value={note}
+            maxLength={200}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. December prices"
+            className={inputCls}
+          />
+        </label>
+      </div>
+      <DialogFooter
+        error={error ?? (problem ? `Fix this before publishing: ${problem}` : null)}
+        note={
+          busy
+            ? "Saving the latest edits to the draft…"
+            : saveFailed
+              ? "The draft couldn't be saved — publishing is blocked until it is."
+              : null
+        }
+      >
+        <button onClick={onCancel} disabled={running} className={cancelBtn}>
+          Cancel
+        </button>
+        <button
+          onClick={() => run(() => onPublish(note))}
+          disabled={blocked || running}
+          className={primaryBtn}
+        >
+          {running ? "PUBLISHING…" : "PUBLISH NOW"}
+        </button>
+      </DialogFooter>
+    </Modal>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  confirmLabel,
+  danger,
+  busy,
+  onCancel,
+  onConfirm,
+  children,
+}: {
+  title: string;
+  confirmLabel: string;
+  danger?: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<string | null>;
+  children: React.ReactNode;
+}) {
+  const { running, error, run } = useDialogAction();
+  return (
+    <Modal title={title} onClose={running ? () => {} : onCancel}>
+      <div className="px-5 pb-4 text-sm text-shogun-cream/80 space-y-3">{children}</div>
+      <DialogFooter error={error} note={busy ? "Saving the latest edits first…" : null}>
+        <button onClick={onCancel} disabled={running} className={cancelBtn}>
+          Cancel
+        </button>
+        <button
+          onClick={() => run(onConfirm)}
+          disabled={busy || running}
+          className={
+            danger
+              ? "rounded-lg bg-red-600 hover:bg-red-500 text-white font-display tracking-[0.15em] text-sm px-4 py-2 disabled:opacity-50"
+              : primaryBtn
+          }
+        >
+          {running ? "…" : confirmLabel}
+        </button>
+      </DialogFooter>
+    </Modal>
+  );
+}
+
+function RestoreDialog({
+  version,
+  live,
+  hasDraftChanges,
+  busy,
+  onCancel,
+  onRestore,
+}: {
+  version: VersionMeta;
+  live: MenuData;
+  hasDraftChanges: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onRestore: () => Promise<string | null>;
+}) {
+  const [changes, setChanges] = useState<MenuChange[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { running, error, run } = useDialogAction();
+
+  // Show exactly what restoring would do to the live site.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/admin/menu/versions?id=${encodeURIComponent(version.id)}`)
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) setLoadError(body.error ?? "Couldn't load that version.");
+        else setChanges(diffMenus(live, body.data));
+      })
+      .catch(() => !cancelled && setLoadError("Network error loading that version."));
+    return () => {
+      cancelled = true;
+    };
+  }, [version.id, live]);
+
+  return (
+    <Modal title="RESTORE THIS VERSION" onClose={running ? () => {} : onCancel}>
+      <div className="px-5 pb-4 overflow-y-auto space-y-4 text-sm">
+        <p className="text-shogun-cream/70">
+          The menu from <strong className="text-shogun-cream">{formatTime(version.at)}</strong>{" "}
+          goes live immediately. The menu that is live now stays in History, so
+          this can be undone the same way.
+        </p>
+        {hasDraftChanges && (
+          <p className="text-shogun-cream/60">
+            Your unpublished draft is kept as it is.
+          </p>
+        )}
+        <div className="rounded-xl bg-shogun-ink/60 border border-white/10 p-4">
+          {loadError ? (
+            <p className="text-red-400">{loadError}</p>
+          ) : changes == null ? (
+            <p className="text-shogun-cream/50">Comparing with the live menu…</p>
+          ) : changes.length === 0 ? (
+            <p className="text-shogun-cream/50">Identical to the live menu.</p>
+          ) : (
+            <>
+              <p className="mb-3 text-xs tracking-[0.15em] font-display text-shogun-cream/50">
+                WHAT CHANGES ON THE LIVE SITE
+              </p>
+              <ChangeList changes={changes} />
+            </>
+          )}
+        </div>
+      </div>
+      <DialogFooter error={error} note={busy ? "Saving the latest edits to the draft first…" : null}>
+        <button onClick={onCancel} disabled={running} className={cancelBtn}>
+          Cancel
+        </button>
+        <button
+          onClick={() => run(onRestore)}
+          disabled={busy || running || !changes || changes.length === 0}
+          className={primaryBtn}
+        >
+          {running ? "RESTORING…" : "RESTORE & PUBLISH"}
+        </button>
+      </DialogFooter>
+    </Modal>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// History
+// ───────────────────────────────────────────────────────────────────────
+
+const KIND_LABEL: Record<VersionMeta["kind"], string> = {
+  publish: "Published",
+  restore: "Restored",
+  earlier: "Earlier menu",
+};
+
+function HistoryPanel({
+  versions,
+  liveVersionId,
+  onRestore,
+}: {
+  versions: VersionMeta[];
+  liveVersionId: string | null;
+  onRestore: (v: VersionMeta) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const byId = useMemo(() => new Map(versions.map((v) => [v.id, v])), [versions]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-2xl tracking-[0.15em] text-shogun-cream">
+          HISTORY
+        </h1>
+        <p className="mt-1 text-sm text-shogun-cream/50">
+          Every menu that has been live, newest first. Restoring one puts it
+          live straight away. The last 50 are kept.
+        </p>
+      </div>
+
+      {versions.length === 0 ? (
+        <p className="text-sm text-shogun-cream/50">
+          Nothing published yet. The first time you publish, the menu that was
+          live before it is saved here too.
+        </p>
+      ) : (
+        <ul className="space-y-3">
+          {versions.map((v) => {
+            const isLive = v.id === liveVersionId;
+            const from = v.restoredFrom ? byId.get(v.restoredFrom) : undefined;
+            return (
+              <li
+                key={v.id}
+                className={`rounded-xl border p-4 bg-shogun-graphite ${
+                  isLive ? "border-emerald-500/50" : "border-white/10"
+                }`}
+              >
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="text-shogun-cream">{formatTime(v.at)}</span>
+                  <span className="text-xs text-shogun-cream/50">
+                    {KIND_LABEL[v.kind]}
+                    {v.kind === "restore" &&
+                      ` (from ${from ? formatTime(from.at) : "an older version"})`}
+                  </span>
+                  {isLive && (
+                    <span className="rounded px-1.5 py-0.5 text-[10px] font-display tracking-[0.15em] bg-emerald-500/15 text-emerald-300">
+                      LIVE NOW
+                    </span>
+                  )}
+                  <div className="ml-auto flex items-center gap-2">
+                    {v.changes.length > 0 && (
+                      <button
+                        onClick={() => setOpen((o) => (o === v.id ? null : v.id))}
+                        className="text-xs text-shogun-cream/60 hover:text-shogun-cream px-2 py-1"
+                      >
+                        {open === v.id ? "Hide changes" : "Changes"}
+                      </button>
+                    )}
+                    {!isLive && (
+                      <button
+                        onClick={() => onRestore(v)}
+                        className="rounded-lg border border-white/15 hover:border-shogun-orange text-shogun-cream text-xs px-3 py-1.5"
+                      >
+                        Restore
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {v.note && (
+                  <p className="mt-1 text-sm text-shogun-cream/80">{v.note}</p>
+                )}
+                <p className="mt-1 text-xs text-shogun-cream/40">
+                  {v.items} items · {v.categories} categories
+                  {v.summary && ` · ${v.summary}`}
+                </p>
+                {open === v.id && (
+                  <ul className="mt-3 space-y-1 text-sm text-shogun-cream/75 border-t border-white/10 pt-3">
+                    {v.changes.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                    {v.moreChanges > 0 && (
+                      <li className="text-shogun-cream/40">…and {v.moreChanges} more</li>
+                    )}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -223,10 +943,12 @@ function CategoriesPanel({
   data,
   mutate,
   locales,
+  marks,
 }: {
   data: MenuData;
   mutate: (fn: (draft: MenuData) => void) => void;
   locales: string[];
+  marks: Map<string, Mark>;
 }) {
   const [newId, setNewId] = useState("");
   const [newLabels, setNewLabels] = useState<Record<string, string>>({});
@@ -294,6 +1016,7 @@ function CategoriesPanel({
               <code className="text-xs text-shogun-orange bg-shogun-ink rounded px-2 py-1">
                 {cat.id}
               </code>
+              <MarkBadge mark={marks.get(cat.id)} />
               <span className="text-xs text-shogun-cream/50">
                 {counts[cat.id] ?? 0} item(s)
               </span>
@@ -390,11 +1113,13 @@ function ItemsPanel({
   mutate,
   locales,
   badges,
+  marks,
 }: {
   data: MenuData;
   mutate: (fn: (draft: MenuData) => void) => void;
   locales: string[];
   badges: string[];
+  marks: Map<string, Mark>;
 }) {
   const [filter, setFilter] = useState<string>("all");
   const [openSlug, setOpenSlug] = useState<string | null>(null);
@@ -626,6 +1351,7 @@ function ItemsPanel({
                     canUp={pos > 0}
                     canDown={pos < group.items.length - 1}
                     highlight={movedSlug === it.slug}
+                    mark={marks.get(it.slug)}
                     registerEl={registerEl}
                     open={openSlug === it.slug}
                     onToggle={() =>
@@ -660,6 +1386,7 @@ function ItemCard({
   canUp,
   canDown,
   highlight,
+  mark,
   registerEl,
   open,
   onToggle,
@@ -674,6 +1401,7 @@ function ItemCard({
   canUp: boolean;
   canDown: boolean;
   highlight: boolean;
+  mark: Mark | undefined;
   registerEl: (slug: string, el: HTMLLIElement | null) => void;
   open: boolean;
   onToggle: () => void;
@@ -724,8 +1452,11 @@ function ItemCard({
           )}
         </div>
         <button onClick={onToggle} className="text-left flex-1 min-w-0">
-          <div className="text-shogun-cream truncate">
-            {item.name[locales[0] as keyof typeof item.name] || item.slug}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-shogun-cream truncate">
+              {item.name[locales[0] as keyof typeof item.name] || item.slug}
+            </span>
+            <MarkBadge mark={mark} />
           </div>
           <div className="text-xs text-shogun-cream/40 truncate">
             {item.category} ·{" "}
