@@ -3,6 +3,7 @@ import type { MenuItem } from "@/lib/menu";
 import type { MediaEntry } from "@/lib/media/key.mjs";
 import { Photo } from "./Photo";
 import { PriceTag } from "./PriceTag";
+import { ItemBadges, badgesOf, type BadgeKind } from "./ItemBadges";
 
 /**
  * How wide a card's photo is drawn: one card per row on phones, two from `sm`,
@@ -42,6 +43,7 @@ export function FlipCard({
   unavailable = false,
   unavailableLabel,
   availableLabel,
+  badgeLabels,
   eager = false,
   priority = false,
 }: {
@@ -57,6 +59,8 @@ export function FlipCard({
   unavailableLabel?: string;
   /** Localized "Available" word, rendered as e.g. "Available 11:00–22:00". */
   availableLabel?: string;
+  /** Localized badge names (the dictionary's `badges`); without them no badges show. */
+  badgeLabels?: Record<BadgeKind, string>;
   /** Set on the handful of cards above the fold so they skip lazy-loading. */
   eager?: boolean;
   /** Set on the very first card: its photo is what the visitor is waiting for. */
@@ -106,11 +110,17 @@ export function FlipCard({
           </div>
         )}
 
-        {/* Disabled badge — marks the item without hiding the dish. */}
-        {unavailable && (
-          <span className="absolute left-3 top-3 rounded-full bg-shogun-black/85 px-3 py-1 font-display tracking-[0.16em] text-shogun-cream text-[10px] sm:text-xs">
-            {unavailableLabel}
-          </span>
+        {/* Corner labels: "unavailable" (marks the item without hiding the
+            dish), then the item's colourful badges (sale, new, popular…). */}
+        {(unavailable || badgesOf(item).length > 0) && (
+          <div className="absolute left-3 right-3 top-3 flex flex-wrap items-start gap-1.5">
+            {unavailable && (
+              <span className="rounded-full bg-shogun-black/85 px-3 py-1 font-display tracking-[0.16em] text-shogun-cream text-[10px] sm:text-xs">
+                {unavailableLabel}
+              </span>
+            )}
+            {badgeLabels && <ItemBadges item={item} labels={badgeLabels} />}
+          </div>
         )}
       </div>
 

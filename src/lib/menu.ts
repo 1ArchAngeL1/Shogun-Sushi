@@ -88,16 +88,6 @@ export const categoryOrder: Category[] = [
   "drinks",
 ];
 
-export const badgeColor: Record<Badge, string> = {
-  signature: "bg-shogun-red text-shogun-cream",
-  veggie: "bg-green-700 text-shogun-cream",
-  spicy: "bg-shogun-orange text-shogun-black",
-  new: "bg-shogun-cream text-shogun-black",
-  popular: "bg-shogun-orange text-shogun-black",
-  "gluten-free":
-    "bg-shogun-cream/20 text-shogun-cream border border-shogun-cream/30",
-};
-
 export const menu: MenuItem[] = [
   // ─── Nigiri ───────────────────────────────────────
   {

@@ -84,6 +84,7 @@ export default async function LandingPage(props: PageProps<"/[lang]">) {
                     unavailable={!isVisibleNow(item, nowMin)}
                     unavailableLabel={dict.availability.unavailable}
                     availableLabel={dict.availability.available}
+                    badgeLabels={dict.badges}
                     // The first row is on screen (or nearly) at load; everything
                     // further down waits until it is scrolled near.
                     eager={cat === firstCat && i < 3}

@@ -118,6 +118,7 @@ export default async function MenuPage(props: PageProps<"/[lang]/menu">) {
                     unavailable={!isVisibleNow(item, nowMin)}
                     unavailableLabel={dict.availability.unavailable}
                     availableLabel={dict.availability.available}
+                    badgeLabels={dict.badges}
                     // The first row of the first section is above the fold, so
                     // it loads immediately instead of waiting to be scrolled
                     // near; the very first photo is also preloaded.

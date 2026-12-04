@@ -12,6 +12,8 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { saleOf } from "@/lib/menu";
+import { en } from "@/lib/dictionaries/en";
+import { BadgePill, ItemBadges, badgeOrder } from "@/components/ItemBadges";
 import { mediaKey, nearestWidth, variantUrl } from "@/lib/media/key.mjs";
 import {
   countChanges,
@@ -44,6 +46,9 @@ const AUTOSAVE_DELAY = 700;
 const RETRY_DELAY = 5000;
 
 const LOCALE_LABEL: Record<string, string> = { en: "English", ka: "ქართული" };
+
+/** Badge names as the English site shows them. */
+const BADGE_LABELS = en.badges;
 
 /** What the dashboard knows about a photo's pre-generated variants. */
 type Thumb = { id: string; widths: number[] };
@@ -1608,30 +1613,57 @@ function ItemCard({
             <div className="text-xs tracking-[0.2em] text-shogun-cream/60 font-display mb-2">
               BADGES
             </div>
-            <div className="flex flex-wrap gap-2">
-              {badges.map((b) => {
-                const on = item.badges?.includes(b as never) ?? false;
-                return (
-                  <button
-                    key={b}
-                    onClick={() =>
-                      setField((it) => {
-                        const set = new Set(it.badges ?? []);
-                        if (set.has(b as never)) set.delete(b as never);
-                        else set.add(b as never);
-                        it.badges = Array.from(set) as StoredItem["badges"];
-                      })
-                    }
-                    className={`px-3 py-1 rounded-full text-xs border transition ${
-                      on
-                        ? "bg-shogun-orange text-shogun-black border-shogun-orange"
-                        : "border-white/15 text-shogun-cream/60 hover:border-white/30"
-                    }`}
-                  >
-                    {b}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2">
+              {badgeOrder
+                .filter((b) => b !== "sale" && badges.includes(b))
+                .map((b) => {
+                  const on = item.badges?.includes(b as never) ?? false;
+                  const label = BADGE_LABELS[b].toUpperCase();
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      aria-pressed={on}
+                      title={on ? "Click to remove" : "Click to add"}
+                      onClick={() =>
+                        setField((it) => {
+                          const set = new Set(it.badges ?? []);
+                          if (set.has(b as never)) set.delete(b as never);
+                          else set.add(b as never);
+                          // Keep the stored list in display order.
+                          it.badges = badgeOrder.filter((x) =>
+                            set.has(x as never),
+                          ) as StoredItem["badges"];
+                        })
+                      }
+                      className="rounded-full transition hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-shogun-orange"
+                    >
+                      {on ? (
+                        <BadgePill kind={b} label={label} />
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-dashed border-white/20 px-2.5 py-[5px] font-display text-[10px] leading-none tracking-[0.14em] text-shogun-cream/45 hover:border-white/40 hover:text-shogun-cream/70">
+                          + {label}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-shogun-cream/40">
+              {saleOf(item) != null ? (
+                <>
+                  <ItemBadges
+                    item={{ price: item.price, salePrice: item.salePrice }}
+                    labels={BADGE_LABELS}
+                  />
+                  is shown automatically while the sale price is set.
+                </>
+              ) : (
+                <>
+                  The {BADGE_LABELS.sale.toUpperCase()} badge appears by itself
+                  when you set a sale price.
+                </>
+              )}
             </div>
           </div>
 

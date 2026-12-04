@@ -128,6 +128,7 @@ export const en = {
     new: "New",
     popular: "Popular",
     "gluten-free": "Gluten-Free",
+    sale: "Sale",
   },
 };
 

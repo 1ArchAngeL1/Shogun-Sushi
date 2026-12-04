@@ -7,7 +7,7 @@ import { ItemArt } from "@/components/ItemArt";
 import { PineBranch } from "@/components/SumiE";
 import { PriceTag } from "@/components/PriceTag";
 import { Photo } from "@/components/Photo";
-import { badgeColor } from "@/lib/menu";
+import { ItemBadges } from "@/components/ItemBadges";
 import { getMenuData } from "@/lib/menu-store";
 import { getMediaManifest, mediaFor } from "@/lib/media";
 import { isVisibleNow, nowMinutesInTz } from "@/lib/availability";
@@ -29,16 +29,6 @@ export async function generateMetadata(
     description: t(item.description, lang),
   };
 }
-
-const badgeColorLight: Record<string, string> = {
-  signature: "bg-shogun-red text-shogun-cream",
-  veggie: "bg-green-700 text-shogun-cream",
-  spicy: "bg-shogun-orange text-shogun-black",
-  new: "bg-shogun-black text-shogun-cream",
-  popular: "bg-shogun-orange text-shogun-black",
-  "gluten-free":
-    "bg-shogun-cream text-shogun-black border border-shogun-black/30",
-};
 
 export default async function ItemPage(
   props: PageProps<"/[lang]/menu/[slug]">,
@@ -135,20 +125,7 @@ export default async function ItemPage(
               {t(item.name, lang).toUpperCase()}
             </h1>
 
-            {item.badges && item.badges.length > 0 && (
-              <div className="mt-5 flex gap-2 flex-wrap">
-                {item.badges.map((b) => (
-                  <span
-                    key={b}
-                    className={`text-[10px] tracking-[0.18em] font-display px-2.5 py-1 ${
-                      badgeColorLight[b] ?? badgeColor[b]
-                    }`}
-                  >
-                    {dict.badges[b].toUpperCase()}
-                  </span>
-                ))}
-              </div>
-            )}
+            <ItemBadges item={item} labels={dict.badges} size="md" className="mt-5 gap-2" />
 
             {windowText && (
               <div
@@ -239,8 +216,13 @@ export default async function ItemPage(
                 <Link
                   key={r.slug}
                   href={`/${lang}/menu/${r.slug}`}
-                  className="group bg-shogun-cream border border-shogun-black/15 rounded-2xl overflow-hidden hover:border-shogun-red transition"
+                  className="group relative bg-shogun-cream border border-shogun-black/15 rounded-2xl overflow-hidden hover:border-shogun-red transition"
                 >
+                  <ItemBadges
+                    item={r}
+                    labels={dict.badges}
+                    className="absolute left-3 right-3 top-3 z-10"
+                  />
                   {relatedPhoto ? (
                     <div className="relative aspect-[4/3] bg-shogun-cream border-b border-shogun-black/10 overflow-hidden">
                       <Photo
