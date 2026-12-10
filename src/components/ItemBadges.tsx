@@ -1,20 +1,16 @@
 import type { ReactNode } from "react";
-import { allBadges, saleOf, type Badge } from "@/lib/menu";
+import { allBadges, type Badge } from "@/lib/menu";
 
 /**
- * The colourful badges on a menu item: the ones ticked in the admin panel,
- * plus "sale", which is never ticked by hand — it appears on its own whenever
- * the item has a sale price lower than its price.
+ * The colourful badges on a menu item: the ones ticked in the admin panel.
+ * A sale shows only as the struck-through price (PriceTag), with no badge.
  *
  * Server- and client-safe (no hooks): the public pages and the admin panel
  * both draw badges with it, so the admin shows exactly what visitors will see.
  */
 
-export type BadgeKind = Badge | "sale";
-
 /** Every badge, in the order they are shown. */
-export const badgeOrder: BadgeKind[] = [
-  "sale",
+export const badgeOrder: Badge[] = [
   "new",
   "popular",
   "signature",
@@ -23,8 +19,7 @@ export const badgeOrder: BadgeKind[] = [
   "gluten-free",
 ];
 
-const STYLE: Record<BadgeKind, string> = {
-  sale: "bg-linear-to-r from-rose-600 to-red-500 text-white shadow-red-900/40",
+const STYLE: Record<Badge, string> = {
   new: "bg-linear-to-r from-emerald-400 to-teal-500 text-emerald-950 shadow-emerald-900/40",
   popular: "bg-linear-to-r from-amber-300 to-yellow-400 text-amber-950 shadow-amber-900/40",
   signature: "bg-linear-to-r from-violet-600 to-fuchsia-500 text-white shadow-violet-900/40",
@@ -33,14 +28,7 @@ const STYLE: Record<BadgeKind, string> = {
   "gluten-free": "bg-linear-to-r from-sky-400 to-cyan-500 text-sky-950 shadow-sky-900/40",
 };
 
-const ICON: Record<BadgeKind, ReactNode> = {
-  sale: (
-    <>
-      <path d="M19 5 5 19" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
-      <circle cx="7" cy="7" r="2.6" stroke="currentColor" strokeWidth="2.4" />
-      <circle cx="17" cy="17" r="2.6" stroke="currentColor" strokeWidth="2.4" />
-    </>
-  ),
+const ICON: Record<Badge, ReactNode> = {
   new: (
     <path
       d="M12 2.5 14.3 9.7 21.5 12l-7.2 2.3L12 21.5l-2.3-7.2L2.5 12l7.2-2.3z"
@@ -96,7 +84,7 @@ export function BadgePill({
   size = "sm",
   className = "",
 }: {
-  kind: BadgeKind;
+  kind: Badge;
   label: string;
   size?: keyof typeof SIZE;
   className?: string;
@@ -114,14 +102,9 @@ export function BadgePill({
   );
 }
 
-/** The badges an item shows, in display order: "sale" first when it's on sale. */
-export function badgesOf(item: {
-  price: number;
-  salePrice?: number | null;
-  badges?: Badge[];
-}): BadgeKind[] {
-  const set = new Set<BadgeKind>((item.badges ?? []).filter((b) => allBadges.includes(b)));
-  if (saleOf(item) != null) set.add("sale");
+/** The badges an item shows, in display order. */
+export function badgesOf(item: { badges?: Badge[] }): Badge[] {
+  const set = new Set<Badge>((item.badges ?? []).filter((b) => allBadges.includes(b)));
   return badgeOrder.filter((b) => set.has(b));
 }
 
@@ -135,8 +118,8 @@ export function ItemBadges({
   size = "sm",
   className = "",
 }: {
-  item: { price: number; salePrice?: number | null; badges?: Badge[] };
-  labels: Record<BadgeKind, string>;
+  item: { badges?: Badge[] };
+  labels: Record<Badge, string>;
   size?: keyof typeof SIZE;
   className?: string;
 }) {

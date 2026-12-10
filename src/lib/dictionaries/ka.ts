@@ -130,6 +130,5 @@ export const ka: Dictionary = {
     new: "ახალი",
     popular: "პოპულარული",
     "gluten-free": "გლუტენის გარეშე",
-    sale: "ფასდაკლება",
   },
 };

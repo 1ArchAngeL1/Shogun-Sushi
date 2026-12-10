@@ -1,9 +1,9 @@
 import logoSrc from "@/assets/brand/logo-480.webp";
-import type { MenuItem } from "@/lib/menu";
+import type { Badge, MenuItem } from "@/lib/menu";
 import type { MediaEntry } from "@/lib/media/key.mjs";
 import { Photo } from "./Photo";
 import { PriceTag } from "./PriceTag";
-import { ItemBadges, badgesOf, type BadgeKind } from "./ItemBadges";
+import { ItemBadges, badgesOf } from "./ItemBadges";
 
 /**
  * How wide a card's photo is drawn: one card per row on phones, two from `sm`,
@@ -60,7 +60,7 @@ export function FlipCard({
   /** Localized "Available" word, rendered as e.g. "Available 11:00–22:00". */
   availableLabel?: string;
   /** Localized badge names (the dictionary's `badges`); without them no badges show. */
-  badgeLabels?: Record<BadgeKind, string>;
+  badgeLabels?: Record<Badge, string>;
   /** Set on the handful of cards above the fold so they skip lazy-loading. */
   eager?: boolean;
   /** Set on the very first card: its photo is what the visitor is waiting for. */
@@ -111,7 +111,7 @@ export function FlipCard({
         )}
 
         {/* Corner labels: "unavailable" (marks the item without hiding the
-            dish), then the item's colourful badges (sale, new, popular…). */}
+            dish), then the item's colourful badges (new, popular…). */}
         {(unavailable || badgesOf(item).length > 0) && (
           <div className="absolute left-3 right-3 top-3 flex flex-wrap items-start gap-1.5">
             {unavailable && (

@@ -13,7 +13,7 @@ import {
 import { useRouter } from "next/navigation";
 import { saleOf } from "@/lib/menu";
 import { en } from "@/lib/dictionaries/en";
-import { BadgePill, ItemBadges, badgeOrder } from "@/components/ItemBadges";
+import { BadgePill, badgeOrder } from "@/components/ItemBadges";
 import { mediaKey, nearestWidth, variantUrl } from "@/lib/media/key.mjs";
 import {
   countChanges,
@@ -1469,7 +1469,6 @@ function ItemCard({
               <>
                 <span className="line-through">{item.price}</span>{" "}
                 <span className="text-shogun-orange">{item.salePrice} ₾</span>
-                <span className="ml-1 text-shogun-orange">· SALE</span>
               </>
             ) : (
               <>{item.price} ₾</>
@@ -1615,7 +1614,7 @@ function ItemCard({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {badgeOrder
-                .filter((b) => b !== "sale" && badges.includes(b))
+                .filter((b) => badges.includes(b))
                 .map((b) => {
                   const on = item.badges?.includes(b as never) ?? false;
                   const label = BADGE_LABELS[b].toUpperCase();
@@ -1649,22 +1648,6 @@ function ItemCard({
                   );
                 })}
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-shogun-cream/40">
-              {saleOf(item) != null ? (
-                <>
-                  <ItemBadges
-                    item={{ price: item.price, salePrice: item.salePrice }}
-                    labels={BADGE_LABELS}
-                  />
-                  is shown automatically while the sale price is set.
-                </>
-              ) : (
-                <>
-                  The {BADGE_LABELS.sale.toUpperCase()} badge appears by itself
-                  when you set a sale price.
-                </>
-              )}
-            </div>
           </div>
 
           {/* Availability window */}
@@ -1694,6 +1677,27 @@ function ItemCard({
   );
 }
 
+/**
+ * Where "Download image" fetches a photo from, at the best quality kept.
+ * Uploads: the stored file itself. Photos that shipped with the site: the
+ * largest variant, because their original path may no longer exist (a `.png`
+ * that was later replaced by `.webp`).
+ */
+function downloadUrl(src: string | null, thumbs: ThumbIndex): string | null {
+  if (!src) return null;
+  if (src.startsWith("/api/uploads/")) return src;
+  const entry = thumbs[mediaKey(src)];
+  return entry?.widths.length
+    ? variantUrl(entry.id, Math.max(...entry.widths))
+    : src;
+}
+
+/** ".webp" for "/api/uploads/x-123.webp"; "" when the path has no extension. */
+function extOf(path: string): string {
+  const m = /\.[a-z0-9]{2,5}$/i.exec(path.split(/[?#]/)[0]);
+  return m ? m[0].toLowerCase() : "";
+}
+
 function ImageField({
   value,
   slug,
@@ -1705,8 +1709,9 @@ function ImageField({
 }) {
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const { addThumb } = useContext(ThumbsContext);
+  const { thumbs, addThumb } = useContext(ThumbsContext);
   const thumb = useThumbUrl(value);
+  const download = downloadUrl(value, thumbs);
 
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -1766,6 +1771,16 @@ function ImageField({
               className="hidden"
             />
           </label>
+          {download && (
+            // Saved under the item's name so it's easy to find in Downloads.
+            <a
+              href={download}
+              download={`${slug || "photo"}${extOf(download)}`}
+              className="block text-xs text-shogun-cream/70 hover:text-shogun-orange hover:underline"
+            >
+              Download image
+            </a>
+          )}
           {value && (
             <button
               onClick={() => onChange(null)}
