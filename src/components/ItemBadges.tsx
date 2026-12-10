@@ -4,7 +4,7 @@ import { allBadges, saleOf, type Badge } from "@/lib/menu";
 /**
  * The colourful badges on a menu item: the ones ticked in the admin panel,
  * plus "sale", which is never ticked by hand — it appears on its own whenever
- * the item has a sale price lower than its price, with the discount in percent.
+ * the item has a sale price lower than its price.
  *
  * Server- and client-safe (no hooks): the public pages and the admin panel
  * both draw badges with it, so the admin shows exactly what visitors will see.
@@ -114,13 +114,6 @@ export function BadgePill({
   );
 }
 
-/** Discount in whole percent, or null when the item isn't on sale. */
-export function discountPercent(item: { price: number; salePrice?: number | null }): number | null {
-  const sale = saleOf(item);
-  if (sale == null) return null;
-  return Math.max(1, Math.round((1 - sale / item.price) * 100));
-}
-
 /** The badges an item shows, in display order: "sale" first when it's on sale. */
 export function badgesOf(item: {
   price: number;
@@ -134,7 +127,7 @@ export function badgesOf(item: {
 
 /**
  * All of an item's badges in a wrapping row. `labels` is the dictionary's
- * `badges` section; the sale badge reads e.g. "SALE −20%".
+ * `badges` section.
  */
 export function ItemBadges({
   item,
@@ -149,7 +142,6 @@ export function ItemBadges({
 }) {
   const kinds = badgesOf(item);
   if (kinds.length === 0) return null;
-  const pct = discountPercent(item);
   return (
     <div className={`flex flex-wrap gap-1.5 ${className}`}>
       {kinds.map((k) => (
@@ -157,11 +149,7 @@ export function ItemBadges({
           key={k}
           kind={k}
           size={size}
-          label={
-            k === "sale" && pct != null
-              ? `${labels.sale.toUpperCase()} −${pct}%`
-              : labels[k].toUpperCase()
-          }
+          label={labels[k].toUpperCase()}
         />
       ))}
     </div>
